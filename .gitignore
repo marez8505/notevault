@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+# Real credentials — never commit this
 .env
 venv/
 .venv/

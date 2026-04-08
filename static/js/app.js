@@ -3,6 +3,9 @@
  * Handles note CRUD, editor, search, backlinks, auto-save, keyboard shortcuts
  */
 
+// ─── CSRF token (injected by Flask into <meta name="csrf-token">) ───────────
+const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
 // ─── State ─────────────────────────────────────────────────────────────────
 const state = {
   notes: [],
@@ -45,24 +48,46 @@ const els = {
   noBacklinks:    $("no-backlinks"),
 };
 
-// ─── API helpers ─────────────────────────────────────────────────────────────
+// ─── API helpers (all calls include CSRF token + session cookie) ─────────────
 const api = {
+  _handle401(r) {
+    if (r.status === 401) {
+      // Session expired or not logged in — redirect to login
+      window.location.href = '/login';
+      throw new Error('Session expired');
+    }
+    if (r.status === 403) {
+      toast('Security error — please refresh the page.', 'error');
+      throw new Error('CSRF validation failed');
+    }
+  },
   async get(url) {
-    const r = await fetch(url);
+    const r = await fetch(url, { credentials: 'same-origin' });
+    this._handle401(r);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   },
   async post(url, body) {
     const r = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': CSRF_TOKEN,
+      },
       body: JSON.stringify(body),
     });
+    this._handle401(r);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   },
   async del(url) {
-    const r = await fetch(url, { method: "DELETE" });
+    const r = await fetch(url, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': CSRF_TOKEN },
+    });
+    this._handle401(r);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   },
@@ -243,7 +268,20 @@ async function openNote(name) {
 function renderPreview() {
   if (!state.currentNote) return;
   const noteNames = state.notes.map(n => n.name);
-  els.previewContent.innerHTML = renderMarkdown(els.textarea.value, noteNames);
+  const rawHtml = renderMarkdown(els.textarea.value, noteNames);
+
+  // Sanitize with DOMPurify before injecting into the DOM.
+  // This blocks XSS even if malicious content is pasted into a note.
+  const clean = (typeof DOMPurify !== 'undefined')
+    ? DOMPurify.sanitize(rawHtml, {
+        ADD_ATTR: ['data-note', 'data-tag', 'checked', 'disabled'],
+        ALLOW_DATA_ATTR: true,
+        FORBID_SCRIPTS: true,
+        FORBID_TAGS: ['script', 'object', 'embed', 'iframe'],
+      })
+    : rawHtml; // fallback if CDN fails to load
+
+  els.previewContent.innerHTML = clean;
 
   // Wire up wiki link clicks
   els.previewContent.querySelectorAll(".wiki-link").forEach(a => {

@@ -602,3 +602,91 @@ kbd {
 @keyframes toast-in { from { opacity:0; transform: translateY(10px); } to { opacity:1; transform: none; } }
 @keyframes toast-out { to { opacity:0; transform: translateY(10px); } }
 .toast.out { animation: toast-out 0.2s ease forwards; }
+
+/* ══════════════════════════════════════════════════════════════
+   USER MENU (top-left sidebar, shown when auth is enabled)
+   ══════════════════════════════════════════════════════════════ */
+.user-menu {
+  position: relative;
+}
+
+.user-avatar {
+  width: 28px; height: 28px;
+  background: var(--accent-dim);
+  border: 1px solid rgba(124,58,237,0.5);
+  border-radius: 50%;
+  color: #cba6f7;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.user-avatar:hover {
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+.user-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  width: 200px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+  z-index: 500;
+  animation: modal-in 0.15s ease;
+}
+
+.user-info {
+  padding: 12px 14px;
+}
+.user-name { font-weight: 700; font-size: 13px; }
+.user-role { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.dropdown-divider { border-top: 1px solid var(--border); }
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--subtext);
+  cursor: pointer;
+  transition: all var(--transition);
+  background: none;
+  border: none;
+  font-family: var(--font-sans);
+  text-align: left;
+}
+.dropdown-item:hover { background: var(--surface2); color: var(--text); }
+.dropdown-item.danger:hover { color: var(--red); }
+
+/* ══════════════════════════════════════════════════════════════
+   SECURITY STATUS BADGE (shown in status bar)
+   ══════════════════════════════════════════════════════════════ */
+.security-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.security-badge.secured {
+  background: rgba(166,227,161,0.1);
+  border: 1px solid rgba(166,227,161,0.3);
+  color: var(--green);
+}
+.security-badge.local {
+  background: rgba(249,226,175,0.1);
+  border: 1px solid rgba(249,226,175,0.3);
+  color: var(--yellow);
+}
