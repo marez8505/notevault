@@ -1,5 +1,5 @@
 """
-NoteVault v2 — Secure Personal Knowledge Base (Flask)
+NoteVault v3 — Secure Personal Knowledge Base (Flask)
 
 Security features:
   • Login authentication with PBKDF2-SHA256 password hashing
@@ -66,14 +66,24 @@ AUTH_ENABLED       = bool(VAULT_USERNAME and VAULT_PASSWORD_HASH)
 
 # ── Rate limiter (in-memory, per IP) ─────────────────────────────────────────
 _login_attempts: dict[str, list[float]] = {}
-_LOGIN_MAX    = 5
-_LOGIN_WINDOW = 60   # seconds
+_LOGIN_MAX      = 5
+_LOGIN_WINDOW   = 60    # seconds
+_cleanup_ctr    = 0     # F12: evict stale IPs every N rate-limit checks
+_CLEANUP_EVERY  = 100
 
 
 def _rate_limited(ip: str) -> bool:
+    global _cleanup_ctr
     now = time.monotonic()
     hits = [t for t in _login_attempts.get(ip, []) if now - t < _LOGIN_WINDOW]
     _login_attempts[ip] = hits
+    # F12: periodically evict IPs whose window has fully expired to prevent unbounded growth
+    _cleanup_ctr += 1
+    if _cleanup_ctr >= _CLEANUP_EVERY:
+        _cleanup_ctr = 0
+        stale = [k for k, v in list(_login_attempts.items()) if not v]
+        for k in stale:
+            del _login_attempts[k]
     return len(hits) >= _LOGIN_MAX
 
 
@@ -146,6 +156,7 @@ _CSP = (
 
 @app.after_request
 def _security_headers(resp):
+    resp.headers.pop("Server", None)          # F13: suppress Werkzeug version fingerprint
     resp.headers["X-Content-Type-Options"]  = "nosniff"
     resp.headers["X-Frame-Options"]         = "DENY"
     resp.headers["X-XSS-Protection"]        = "1; mode=block"
@@ -170,14 +181,16 @@ _SAFE_NAME_RE = re.compile(r"[^\w\s\-./]")
 
 
 def safe_path(name: str) -> Path:
-    """Resolve a note name to an absolute .md path.  Blocks traversal attacks."""
+    """Resolve a note name to an absolute .md path.  Blocks traversal attacks.
+
+    F8 fix: removed the dead-code 'startswith' condition that was always False
+    because `resolved` is defined as the resolution of that exact path.
+    The sole real guard is the relative_to() call below.
+    """
     clean = _SAFE_NAME_RE.sub("", name).strip().strip("/")
     clean = re.sub(r"/+", "/", clean)           # collapse consecutive slashes
     resolved = (NOTES_DIR / (clean + ".md")).resolve()
-    if not str(resolved).startswith(str(NOTES_DIR.resolve()) + os.sep) \
-       and resolved != (NOTES_DIR / (clean + ".md")).resolve():
-        raise ValueError("Path traversal blocked")
-    # Final guard: must still be inside NOTES_DIR after resolution
+    # Guard: resolved path must remain inside NOTES_DIR
     try:
         resolved.relative_to(NOTES_DIR.resolve())
     except ValueError:
@@ -346,6 +359,8 @@ def get_note(name):
 @login_required
 @csrf_protect
 def save_note(name):
+    if len(name) > 255:                        # F11: cap note name length
+        return jsonify({"error": "Note name too long (max 255 chars)"}), 400
     try:
         fp = safe_path(name)
     except ValueError:
@@ -392,6 +407,8 @@ def rename_note(name):
     new_name = (data.get("new_name") or "").strip()
     if not new_name:
         return jsonify({"error": "New name required"}), 400
+    if len(new_name) > 255:                    # F11: cap note name length
+        return jsonify({"error": "Note name too long (max 255 chars)"}), 400
     try:
         new_fp = safe_path(new_name)
     except ValueError:
@@ -432,7 +449,7 @@ def get_graph():
 @login_required
 def search_notes():
     query = request.args.get("q", "").strip().lower()
-    if len(query) < 2:
+    if len(query) < 2 or len(query) > 200:    # F10: cap query length to prevent DoS
         return jsonify([])
 
     results = []

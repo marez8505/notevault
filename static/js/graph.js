@@ -40,7 +40,11 @@ const NoteGraph = (() => {
 
     let data;
     try {
-      data = await fetch("/api/graph").then(r => r.json());
+      // F7: include session cookie; handle 401 (unauthenticated) explicitly
+      const resp = await fetch("/api/graph", { credentials: "same-origin" });
+      if (resp.status === 401) { window.location.href = "/login"; return; }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      data = await resp.json();
     } catch (e) {
       svgEl.parentElement.innerHTML = '<p style="color:var(--red);padding:20px">Failed to load graph data.</p>';
       return;
@@ -128,13 +132,18 @@ const NoteGraph = (() => {
 
     // Hover tooltip
     node.on("mouseover", (e, d) => {
+      // F4: node titles come from user-created note names — build via DOM methods
       tooltip.classList.remove("hidden");
-      tooltip.innerHTML = `
-        <strong>${d.title || d.id}</strong><br>
-        <span style="color:var(--subtext);font-size:11px">
-          ${d.link_count} link${d.link_count !== 1 ? "s" : ""}
-          ${d.tags?.length ? " · " + d.tags.map(t => "#" + t).join(" ") : ""}
-        </span>`;
+      tooltip.textContent = "";
+      const strong = document.createElement("strong");
+      strong.textContent = d.title || d.id;
+      tooltip.appendChild(strong);
+      tooltip.appendChild(document.createElement("br"));
+      const meta = document.createElement("span");
+      meta.style.cssText = "color:var(--subtext);font-size:11px";
+      meta.textContent = `${d.link_count} link${d.link_count !== 1 ? "s" : ""}` +
+        (d.tags?.length ? " · " + d.tags.map(t => "#" + t).join(" ") : "");
+      tooltip.appendChild(meta);
     })
     .on("mousemove", e => {
       const rect = svgEl.getBoundingClientRect();

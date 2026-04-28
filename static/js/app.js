@@ -107,6 +107,16 @@ function toast(msg, type = "info", duration = 3000) {
 }
 
 // ─── Markdown renderer ────────────────────────────────────────────────────
+// ─── HTML-escaping helper (F1–F4, F16) ──────────────────────────────────────
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;');
+}
+
 function setupMarked(existingNoteNames) {
   const renderer = new marked.Renderer();
 
@@ -168,27 +178,41 @@ function renderNoteList(notes) {
   els.noteCount.textContent = notes.length;
 
   if (notes.length === 0) {
-    els.noteList.innerHTML = `<div class="no-results" style="padding: 14px;">No notes yet. Create one!</div>`;
+    const msg = document.createElement("div");
+    msg.className = "no-results";
+    msg.style.padding = "14px";
+    msg.textContent = "No notes yet. Create one!";
+    els.noteList.appendChild(msg);
     return;
   }
+
+  // Static SVG icon template — no user data, safe to set once and clone
+  const _iconTpl = document.createElement("div");
+  _iconTpl.innerHTML = '<svg class="note-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
 
   notes.forEach(note => {
     const item = document.createElement("div");
     item.className = "note-item" + (state.currentNote?.name === note.name ? " active" : "");
     item.dataset.name = note.name;
 
-    const tagsHtml = note.tags.slice(0, 2)
-      .map(t => `<span class="mini-tag">#${t}</span>`)
-      .join("");
+    // F1: note.title is user-supplied — use textContent, never innerHTML
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "note-title";
+    titleSpan.title = note.title;
+    titleSpan.textContent = note.title;
 
-    item.innerHTML = `
-      <svg class="note-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-        <polyline points="14 2 14 8 20 8"/>
-      </svg>
-      <span class="note-title" title="${note.title}">${note.title}</span>
-      <span class="note-tags-row">${tagsHtml}</span>`;
+    const tagsRow = document.createElement("span");
+    tagsRow.className = "note-tags-row";
+    note.tags.slice(0, 2).forEach(t => {
+      const miniTag = document.createElement("span");
+      miniTag.className = "mini-tag";
+      miniTag.textContent = "#" + t;
+      tagsRow.appendChild(miniTag);
+    });
 
+    item.appendChild(_iconTpl.firstChild.cloneNode(true));
+    item.appendChild(titleSpan);
+    item.appendChild(tagsRow);
     item.addEventListener("click", () => openNote(note.name));
     els.noteList.appendChild(item);
   });
@@ -238,7 +262,12 @@ async function openNote(name) {
 
     // Populate editor
     els.textarea.value = note.content;
-    els.breadcrumb.innerHTML = `<span class="note-name">${note.title}</span>`;
+    // F3: note.title is user-supplied — never put in innerHTML
+    els.breadcrumb.textContent = '';
+    const _bcSpan = document.createElement('span');
+    _bcSpan.className = 'note-name';
+    _bcSpan.textContent = note.title;
+    els.breadcrumb.appendChild(_bcSpan);
     $("note-modified").textContent = formatDate(note.modified);
 
     // Render preview
@@ -268,18 +297,22 @@ async function openNote(name) {
 function renderPreview() {
   if (!state.currentNote) return;
   const noteNames = state.notes.map(n => n.name);
-  const rawHtml = renderMarkdown(els.textarea.value, noteNames);
 
+  // F15: if DOMPurify failed to load, fall back to plain-text rendering.
+  // Never inject rawHtml without sanitization — doing so enables stored XSS.
+  if (typeof DOMPurify === 'undefined') {
+    els.previewContent.textContent = els.textarea.value;
+    return;
+  }
+
+  const rawHtml = renderMarkdown(els.textarea.value, noteNames);
   // Sanitize with DOMPurify before injecting into the DOM.
-  // This blocks XSS even if malicious content is pasted into a note.
-  const clean = (typeof DOMPurify !== 'undefined')
-    ? DOMPurify.sanitize(rawHtml, {
-        ADD_ATTR: ['data-note', 'data-tag', 'checked', 'disabled'],
-        ALLOW_DATA_ATTR: true,
-        FORBID_SCRIPTS: true,
-        FORBID_TAGS: ['script', 'object', 'embed', 'iframe'],
-      })
-    : rawHtml; // fallback if CDN fails to load
+  const clean = DOMPurify.sanitize(rawHtml, {
+    ADD_ATTR: ['data-note', 'data-tag', 'checked', 'disabled'],
+    ALLOW_DATA_ATTR: true,
+    FORBID_SCRIPTS: true,
+    FORBID_TAGS: ['script', 'object', 'embed', 'iframe'],
+  });
 
   els.previewContent.innerHTML = clean;
 
@@ -317,20 +350,25 @@ function renderRightPanel(note) {
   els.rpLinks.innerHTML = "";
   if (note.links.length > 0) {
     const existing = state.notes.map(n => n.name);
+    // Static icon template — safe to set once and clone
+    const _linkIconTpl = document.createElement("div");
+    _linkIconTpl.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>';
     note.links.forEach(link => {
       const el = document.createElement("div");
       el.className = "rp-link-item" + (existing.includes(link) ? "" : " missing");
-      el.innerHTML = `
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-        </svg>${link}`;
+      // F16: link names are user-controlled note titles — use DOM methods
+      el.appendChild(_linkIconTpl.firstChild.cloneNode(true));
+      el.appendChild(document.createTextNode(link));
       if (existing.includes(link)) {
         el.addEventListener("click", () => openNote(link));
       }
       els.rpLinks.appendChild(el);
     });
   } else {
-    els.rpLinks.innerHTML = `<span style="font-size:12px;color:var(--muted)">No outgoing links</span>`;
+    const noLinks = document.createElement("span");
+    noLinks.style.cssText = "font-size:12px;color:var(--muted)";
+    noLinks.textContent = "No outgoing links";
+    els.rpLinks.appendChild(noLinks);
   }
 
   // Backlinks
@@ -338,13 +376,15 @@ function renderRightPanel(note) {
   els.backlinksCount.textContent = note.backlinks.length;
   if (note.backlinks.length > 0) {
     els.noBacklinks.classList.add("hidden");
+    // Static icon template — safe to set once and clone
+    const _blIconTpl = document.createElement("div");
+    _blIconTpl.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
     note.backlinks.forEach(bl => {
       const el = document.createElement("div");
       el.className = "backlink-item";
-      el.innerHTML = `
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
-        </svg>${bl}`;
+      // F16: backlink names are user-controlled note titles — use DOM methods
+      el.appendChild(_blIconTpl.firstChild.cloneNode(true));
+      el.appendChild(document.createTextNode(bl));
       el.addEventListener("click", () => openNote(bl));
       els.rpBacklinks.appendChild(el);
     });
@@ -567,27 +607,55 @@ function handleSearch(q) {
   }, 250);
 }
 
+// F2: build highlighted search snippet using DOM methods — no innerHTML with user data
+function buildHighlightedContext(container, text, query) {
+  if (!query || !text) { container.textContent = text; return; }
+  const lower = text.toLowerCase();
+  const lowerQ = query.toLowerCase();
+  let lastIdx = 0, pos;
+  while ((pos = lower.indexOf(lowerQ, lastIdx)) !== -1) {
+    if (pos > lastIdx) {
+      container.appendChild(document.createTextNode(text.slice(lastIdx, pos)));
+    }
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(pos, pos + query.length);
+    container.appendChild(mark);
+    lastIdx = pos + query.length;
+  }
+  if (lastIdx < text.length) {
+    container.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
 function renderSearchResults(results, q) {
   els.noteListPanel.classList.add("hidden");
   els.searchPanel.classList.remove("hidden");
   els.searchResults.innerHTML = "";
 
   if (results.length === 0) {
-    els.searchResults.innerHTML = `<div class="no-results">No results for "<b>${q}</b>"</div>`;
+    // F2: query is user-supplied — use textContent, never innerHTML
+    const noRes = document.createElement("div");
+    noRes.className = "no-results";
+    noRes.textContent = `No results for “${q}”`;
+    els.searchResults.appendChild(noRes);
     return;
   }
 
   results.forEach(r => {
     const item = document.createElement("div");
     item.className = "search-result-item";
-    const ctx = r.contexts[0] || "";
-    const highlighted = ctx.replace(
-      new RegExp(q, "gi"),
-      m => `<mark>${m}</mark>`
-    );
-    item.innerHTML = `
-      <div class="sr-title">${r.title}</div>
-      <div class="sr-context">${highlighted}</div>`;
+
+    // F2: title + context come from note content — use DOM methods throughout
+    const titleDiv = document.createElement("div");
+    titleDiv.className = "sr-title";
+    titleDiv.textContent = r.title;
+
+    const ctxDiv = document.createElement("div");
+    ctxDiv.className = "sr-context";
+    buildHighlightedContext(ctxDiv, r.contexts[0] || "", q);
+
+    item.appendChild(titleDiv);
+    item.appendChild(ctxDiv);
     item.addEventListener("click", () => {
       openNote(r.name);
       showNoteList();
