@@ -12,6 +12,7 @@ Usage:
 """
 
 import getpass
+import os
 import re
 import secrets
 import sys
@@ -21,6 +22,25 @@ from werkzeug.security import generate_password_hash
 ENV_PATH = Path(".env")
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _write_env(content: str) -> None:
+    """Write .env with owner-only permissions where the platform supports them.
+
+    The file contains the Flask session key and the password hash, so it
+    must not be readable by other local users.  os.open creates new files
+    with 0600 from the start, and chmod tightens existing broader files.
+    """
+    fd = os.open(ENV_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, content.encode("utf-8"))
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(ENV_PATH, 0o600)
+    except OSError:
+        # Windows ACLs are platform-managed; chmod cannot restrict them.
+        pass
+
 
 def _update_env(key: str, value: str):
     """Write or overwrite a single KEY=value line in .env."""
@@ -36,7 +56,7 @@ def _update_env(key: str, value: str):
             new_lines.append(line)
     if not replaced:
         new_lines.append(f"{key}={value}\n")
-    ENV_PATH.write_text("".join(new_lines))
+    _write_env("".join(new_lines))
 
 
 def _prompt_username() -> str:
@@ -103,7 +123,8 @@ def main():
     print()
     print("  ─────────────────────────────────────────────────")
     print("  Start NoteVault:   python app.py")
-    print("  Open in browser:   http://0.0.0.0:5000")
+    print("  Open in browser:   http://127.0.0.1:5000")
+    print("  For LAN access, set BIND_HOST=0.0.0.0 and use a TLS reverse proxy.")
     print("  ─────────────────────────────────────────────────")
     print()
 

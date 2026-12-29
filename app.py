@@ -11,7 +11,7 @@ Security features:
   • Path-traversal prevention on all note operations
   • Content length cap (5 MB per note)
   • No sensitive data in error messages
-  • Binds to 0.0.0.0 only when auth is configured; localhost-only otherwise
+  • Binds to localhost by default; set BIND_HOST=0.0.0.0 only behind a TLS reverse proxy
 """
 
 import os
@@ -63,6 +63,24 @@ NOTES_DIR.mkdir(exist_ok=True)
 VAULT_USERNAME     = os.environ.get("VAULT_USERNAME", "").strip()
 VAULT_PASSWORD_HASH = os.environ.get("VAULT_PASSWORD_HASH", "").strip()
 AUTH_ENABLED       = bool(VAULT_USERNAME and VAULT_PASSWORD_HASH)
+
+
+def _secret_key_problem() -> str:
+    """Return why the active secret key is unsafe, or an empty string."""
+    key = str(app.secret_key or "")
+    if not key:
+        return "SECRET_KEY is not set"
+    if key.strip().lower() in {
+        "change-me-to-64-random-hex-chars", "changeme", "secret",
+    }:
+        return "SECRET_KEY is a placeholder value"
+    if len(key) < 32:
+        return "SECRET_KEY is shorter than 32 characters"
+    return ""
+
+def _resolve_bind_host() -> str:
+    """Return the bind host: localhost by default, explicit opt-in for remote."""
+    return os.environ.get("BIND_HOST", "").strip() or "127.0.0.1"
 
 # ── Rate limiter (in-memory, per IP) ─────────────────────────────────────────
 _login_attempts: dict[str, list[float]] = {}
@@ -510,14 +528,23 @@ def me():
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    if not AUTH_ENABLED:
+    if AUTH_ENABLED:
+        problem = _secret_key_problem()
+        if problem:
+            print(f"\n  ✗  Cannot start: {problem}.")
+            print("     Run setup_vault.py to generate a strong SECRET_KEY, or set")
+            print("     SECRET_KEY to a random value of at least 32 characters.\n")
+            sys.exit(1)
+        host = _resolve_bind_host()
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            print("\n  ⚠  Remote bind enabled: NoteVault is serving over plain HTTP")
+            print("     without TLS. Use a reverse proxy with HTTPS, or omit BIND_HOST")
+            print("     to listen on localhost only.\n")
+    else:
         print("\n  ⚠  Authentication is NOT configured.")
         print("  Run  python setup_vault.py  to set up a username and password.")
         print("  Until then, NoteVault binds to localhost only (127.0.0.1).\n")
         host = "127.0.0.1"
-    else:
-        print(f"\n  ✓  Auth enabled — user: {VAULT_USERNAME}")
-        host = "0.0.0.0"
 
     print(f"  NoteVault → http://{host}:5000\n")
     app.run(debug=False, host=host, port=5000)
